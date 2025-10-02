@@ -5,11 +5,11 @@ import { getFirestore, doc, getDoc, setDoc, onSnapshot, collection, query, where
 document.addEventListener('DOMContentLoaded', () => {
     // --- App State ---
     let userNames = [];
-    let userEmails = {}; 
+    let userEmails = {};
     let clients = [];
     let adminUsers = [];
-    let masterData = {}; 
-    let publicSummaryData = {}; 
+    let masterData = {};
+    let publicSummaryData = {};
     let timeConfig = {
         reviewer: { average: 3, clients: {} },
         validator: { average: 1.5, clients: {} },
@@ -24,6 +24,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let weeklyGoal = 250;
     let dataListeners = []; // Use an array to hold all active listeners
     let leaveData = {};
+    let modalChanges = {}; // Holds temporary changes for the quick entry modal
 
     // --- Firebase Config ---
     const firebaseConfig = {
@@ -61,7 +62,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const notesTextarea = document.getElementById('notes-textarea');
     const leaveModal = document.getElementById('leave-modal');
     const backToTopButton = document.getElementById('back-to-top');
-    
+
     // --- Helper Functions ---
     const createIdFromName = (name) => name ? name.replace(/[^a-zA-Z0-9]/g, '-') : '';
     const isUserAdmin = () => currentUser && adminUsers.includes(currentUser.displayName);
@@ -98,7 +99,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (user) {
             const usersDocRef = doc(db, "config", "users");
             const usersDocSnap = await getDoc(usersDocRef);
-            
+
             const usersData = usersDocSnap.exists() ? usersDocSnap.data() : { emails: {} };
             const authorizedEmailList = usersData.emails ? Object.values(usersData.emails) : [];
 
@@ -108,10 +109,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 loginTitle.classList.add('text-green-600');
                 loginMessage.textContent = `Welcome, ${user.displayName}. Loading dashboard...`;
                 loginBtn.style.display = 'none';
-                await loadConfig(); 
+                await loadConfig();
                 document.getElementById('user-name').textContent = user.displayName || 'User';
                 document.getElementById('user-photo').src = user.photoURL || 'https://placehold.co/32x32/E0E7FF/4338CA?text=U';
-                
+
                 // Ensure a user document exists for the month
                 const monthId = `${currentDate.getFullYear()}-${String(currentDate.getMonth() + 1).padStart(2, '0')}`;
                 const userId = createIdFromName(user.displayName);
@@ -141,7 +142,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     loginBtn.addEventListener('click', async () => {
         const provider = new GoogleAuthProvider();
-        try { await signInWithPopup(auth, provider); } 
+        try { await signInWithPopup(auth, provider); }
         catch (error) { console.error("Login failed:", error); resetUIForLogout(); }
     });
 
@@ -167,14 +168,14 @@ document.addEventListener('DOMContentLoaded', () => {
             getDoc(doc(db, "config", "admins")),
             getDoc(doc(db, "config", "time"))
         ]);
-        
+
         const usersData = usersDoc.exists() ? usersDoc.data() : { names: [], emails: {} };
         userNames = usersData.names || ["Priyanshu Pathak", "Nethra V Prameya"];
         userEmails = usersData.emails || {};
 
         clients = clientsDoc.exists() ? clientsDoc.data().names : ["Bridge Port", "CONCORDIA HS & CLG", "NOVA CLG & HS"];
         adminUsers = adminsDoc.exists() ? adminsDoc.data().names : ["Priyanshu Pathak"];
-        
+
         if (timeDoc.exists()) {
             const fetchedConfig = timeDoc.data();
             timeConfig.reviewer = { ...timeConfig.reviewer, ...fetchedConfig.reviewer };
@@ -191,8 +192,8 @@ document.addEventListener('DOMContentLoaded', () => {
             if (action === 'added') successMessage = `${listTitle} '${itemName}' added successfully.`;
             if (action === 'removed') successMessage = `${listTitle} '${itemName}' removed successfully.`;
             showNotification(successMessage, 'success');
-            await loadConfig(); 
-            generateUserTabsAndPanes(); 
+            await loadConfig();
+            generateUserTabsAndPanes();
         } catch (error) {
             console.error(`Error updating ${listName} list:`, error);
             showNotification(`Permission Denied: Could not modify ${listName} list.`, 'error');
@@ -216,19 +217,19 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             await setDoc(doc(db, "config", "users"), { names: userNames, emails: userEmails }, { merge: true });
             showNotification("User and email changes saved successfully!", "success");
-            await loadConfig(); 
+            await loadConfig();
             reRenderUserEmailList();
         } catch (error) {
             console.error("Error updating user emails:", error);
             showNotification("Could not save user changes.", "error");
         }
     }
-    
+
     // --- Initial Data Loading ---
     async function loadInitialData() {
         generateUserTabsAndPanes();
         initializePickers();
-        await fetchAndRenderMonthData(); 
+        await fetchAndRenderMonthData();
         await Promise.all([loadGoal("monthly"), loadGoal("weekly")]);
         setupAuditLogListener();
     }
@@ -238,31 +239,31 @@ document.addEventListener('DOMContentLoaded', () => {
         const [year, month] = monthString.split('-').map(Number);
         currentDate = new Date(Date.UTC(year, month - 1, 2));
         const newMonthValue = `${year}-${String(month).padStart(2, '0')}`;
-        
+
         ['month-search', 'analytics-month-picker'].forEach(id => {
             const el = document.getElementById(id);
             if (el) el.value = newMonthValue;
         });
-        
+
         const dateSearchInput = document.getElementById('date-search');
         if (dateSearchInput) dateSearchInput.value = `${newMonthValue}-01`;
 
         const weekStartDate = document.getElementById('week-start-date');
         const weekEndDate = document.getElementById('week-end-date');
         if (weekStartDate && weekEndDate) {
-           const firstDayOfMonth = new Date(Date.UTC(year, month - 1, 1));
-           const dayOfWeek = firstDayOfMonth.getUTCDay();
-           const firstMonday = new Date(firstDayOfMonth);
-           firstMonday.setUTCDate(firstDayOfMonth.getUTCDate() - dayOfWeek + (dayOfWeek === 0 ? -6 : 1));
-           const endOfWeek = new Date(firstMonday);
-           endOfWeek.setUTCDate(firstMonday.getUTCDate() + 6);
-           weekStartDate.value = firstMonday.toISOString().split('T')[0];
-           weekEndDate.value = endOfWeek.toISOString().split('T')[0];
+            const firstDayOfMonth = new Date(Date.UTC(year, month - 1, 1));
+            const dayOfWeek = firstDayOfMonth.getUTCDay();
+            const firstMonday = new Date(firstDayOfMonth);
+            firstMonday.setUTCDate(firstDayOfMonth.getUTCDate() - dayOfWeek + (dayOfWeek === 0 ? -6 : 1));
+            const endOfWeek = new Date(firstMonday);
+            endOfWeek.setUTCDate(firstMonday.getUTCDate() + 6);
+            weekStartDate.value = firstMonday.toISOString().split('T')[0];
+            weekEndDate.value = endOfWeek.toISOString().split('T')[0];
         }
-        
+
         fetchAndRenderMonthData();
     }
-    
+
     // --- CORE DATA LOGIC ---
     async function fetchAndRenderMonthData() {
         dataListeners.forEach(unsub => unsub());
@@ -273,15 +274,15 @@ document.addEventListener('DOMContentLoaded', () => {
         prevMonthDate.setUTCMonth(prevMonthDate.getUTCMonth() - 1);
         const prevMonthId = `${prevMonthDate.getUTCFullYear()}-${String(prevMonthDate.getUTCMonth() + 1).padStart(2, '0')}`;
 
-        masterData = {}; 
+        masterData = {};
         publicSummaryData = {};
         leaveData = {};
-        
+
         document.querySelectorAll('.tab-pane[data-rendered="true"]').forEach(pane => {
             pane.innerHTML = '';
             pane.dataset.rendered = 'false';
         });
-        
+
         const leaveQuery = query(collection(db, "leaveTracker"), where("month", "in", [monthId, prevMonthId]));
         const leaveSnapshot = await getDocs(leaveQuery);
         leaveSnapshot.forEach(doc => {
@@ -289,29 +290,29 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!leaveData[data.userName]) leaveData[data.userName] = {};
             leaveData[data.userName][data.date] = data.type;
         });
-        
+
         let currentMonthSummary = {};
         let prevMonthSummary = {};
-        
+
         const mergeAndRender = () => {
-            publicSummaryData = {...prevMonthSummary, ...currentMonthSummary};
+            publicSummaryData = { ...prevMonthSummary, ...currentMonthSummary };
             if (currentMonthSummary.userNames) {
                 publicSummaryData.userNames = currentMonthSummary.userNames;
             } else if (prevMonthSummary.userNames) {
                 publicSummaryData.userNames = prevMonthSummary.userNames;
             }
-            updateAllSummaries(); 
-            updateAnalyticsView(); 
+            updateAllSummaries();
+            updateAnalyticsView();
             updateLeaderboardView();
         };
-        
+
         const publicSummaryRef = doc(db, "publicSummaries", monthId);
         const prevPublicSummaryRef = doc(db, "publicSummaries", prevMonthId);
         dataListeners.push(onSnapshot(publicSummaryRef, (snap) => {
             currentMonthSummary = snap.exists() ? snap.data() : { isEmpty: true };
             mergeAndRender();
         }));
-           dataListeners.push(onSnapshot(prevPublicSummaryRef, (snap) => {
+        dataListeners.push(onSnapshot(prevPublicSummaryRef, (snap) => {
             prevMonthSummary = snap.exists() ? snap.data() : {};
             mergeAndRender();
         }));
@@ -334,7 +335,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         dataChanged = true;
                     }
                 });
-                
+
                 if (dataChanged) {
                     const activeUserTab = document.querySelector('.tab-btn.active[data-user-name]');
                     if (activeUserTab?.dataset.userName) renderTableForUser(activeUserTab.dataset.userName);
@@ -347,8 +348,7 @@ document.addEventListener('DOMContentLoaded', () => {
             dataListeners.push(onSnapshot(prevMonthQuery, processAdminSnapshot));
         }
     }
-    
-    // --- FIX START: Rewritten updateFirestoreData ---
+
     async function updateFirestoreData(user, client, date, type, mode, value, oldValue, inputElement) {
         if (!currentUser) return;
 
@@ -356,8 +356,6 @@ document.addEventListener('DOMContentLoaded', () => {
         const monthId = date.substring(0, 7);
         const docRef = doc(db, "monthlyReports", `${userId}-${monthId}`);
 
-        // Construct a nested object payload for setDoc({ merge: true })
-        // This handles both creating and updating documents robustly.
         const updatePayload = {
             userId: userId,
             userName: user,
@@ -366,8 +364,7 @@ document.addEventListener('DOMContentLoaded', () => {
         };
 
         const clientKey = client === 'Total Files (Validator)' ? 'unassigned' : createIdFromName(client);
-        
-        // Build the nested structure dynamically
+
         if (!updatePayload.data[clientKey]) updatePayload.data[clientKey] = {};
         if (!updatePayload.data[clientKey][date]) updatePayload.data[clientKey][date] = {};
 
@@ -380,8 +377,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         try {
-            // setDoc with merge handles both creation and updates in one step.
-            // This works perfectly with the new, clearer security rules.
+            console.log("Updating single field. Payload:", JSON.stringify(updatePayload, null, 2));
             await setDoc(docRef, updatePayload, { merge: true });
 
             await addDoc(collection(db, "auditLog"), {
@@ -389,7 +385,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 action: `Updated ${mode} ${type} for ${client} on ${date} from ${oldValue} to ${value}.`,
                 timestamp: serverTimestamp()
             });
-            
+
             if (inputElement) {
                 const indicator = inputElement.parentElement.querySelector('.saving-indicator');
                 if (indicator) {
@@ -400,13 +396,12 @@ document.addEventListener('DOMContentLoaded', () => {
                     }, 1500);
                 }
             }
-        } catch(e) { 
-            console.error("Error saving data:", e); 
+        } catch (e) {
+            console.error("Error saving data:", e);
             showNotification(`Failed to save data for ${user}. Permission denied or network issue.`, 'error');
         }
     }
-    // --- FIX END ---
-    
+
     async function loadGoal(type) {
         const goalRef = doc(db, "goals", type);
         const goalSnap = await getDoc(goalRef);
@@ -421,7 +416,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
     }
-    
+
     async function saveGoal(newGoal, type) {
         const goalRef = doc(db, "goals", type);
         await setDoc(goalRef, { fileTarget: newGoal });
@@ -430,7 +425,7 @@ document.addEventListener('DOMContentLoaded', () => {
         showNotification(`${type.charAt(0).toUpperCase() + type.slice(1)} goal updated to ${newGoal}.`, 'success');
         updateAllSummaries();
     }
-    
+
     function setupAuditLogListener() {
         const q = query(collection(db, "auditLog"), orderBy("timestamp", "desc"), limit(10));
         onSnapshot(q, (querySnapshot) => {
@@ -450,7 +445,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function generateUserTabsAndPanes() {
         const tabsContainer = document.getElementById('tabs');
         const tabContentContainer = document.getElementById('tab-content');
-        
+
         tabsContainer.innerHTML = `
             <button data-target="Summary" class="tab-btn py-3 px-1 text-sm font-medium text-gray-500 hover:text-gray-700 active">Summary</button>
             <button data-target="Analytics" class="tab-btn analytics-tab py-3 px-1 text-sm font-medium text-gray-500 hover:text-gray-700">Analytics</button>
@@ -477,7 +472,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 tabContentContainer.appendChild(pane);
             }
         });
-        
+
         if (isUserAdmin()) {
             const adminButton = document.createElement('button');
             adminButton.className = 'tab-btn admin-tab py-3 px-1 text-sm font-medium text-gray-500 hover:text-yellow-600';
@@ -503,18 +498,18 @@ document.addEventListener('DOMContentLoaded', () => {
         attachAnalyticsEventListeners();
         attachTeamHubEventListeners();
     }
-    
+
     function getAdminPanelHTML() {
         const clientListHTML = clients.map(name => `<li class="flex items-center justify-between bg-gray-100 p-2 rounded"><span>${name}</span><button data-name="${name}" class="remove-client-btn btn btn-danger text-xs p-1">Remove</button></li>`).join('');
         const adminListHTML = adminUsers.map(name => `<li class="flex items-center justify-between bg-gray-100 p-2 rounded"><span>${name}</span><button data-name="${name}" class="remove-admin-btn btn btn-danger text-xs p-1">Remove</button></li>`).join('');
-        
+
         let timeSettingsHTML = '';
         MODES.forEach(mode => {
             const modeTitle = mode.charAt(0).toUpperCase() + mode.slice(1);
             const clientInputs = clients.map(client => `<div class="flex items-center gap-4"><label class="font-medium w-48 truncate" title="${client}">${client}:</label><input type="number" data-client="${client}" data-mode="${mode}" class="data-input w-24 time-input" value="${timeConfig[mode]?.clients?.[client] || ''}" placeholder="Mode Avg"></div>`).join('');
             timeSettingsHTML += `<div class="p-4 border rounded-lg bg-white"><h4 class="text-lg font-semibold text-gray-700 mb-3">${modeTitle} AHT</h4><div class="flex items-center gap-4 mb-3"><label class="font-medium w-48">Default Average Time:</label><input type="number" data-mode="${mode}" class="data-input w-24 avg-time-input" value="${timeConfig[mode]?.average || ''}"></div><hr class="my-3"/><h5 class="font-semibold text-gray-600 mb-2">Client Specific Times:</h5><div class="space-y-3 max-h-48 overflow-y-auto">${clientInputs}</div></div>`;
         });
-        
+
         const userEmailsHTML = userNames.map(name => `
             <div class="grid grid-cols-5 gap-2 items-center user-email-row" data-name="${name}">
                 <span class="col-span-2 font-medium text-gray-700 truncate">${name}</span>
@@ -547,11 +542,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     <div class="flex flex-col gap-8 lg:col-span-2 xl:col-span-1">
                         <div class="p-4 border rounded-lg bg-white"><div class="flex justify-between items-center mb-4"><h3 class="text-xl font-semibold text-gray-800">Time Settings (Minutes)</h3><button id="save-time-settings-btn" class="btn">Save All Time Settings</button></div><div class="space-y-6">${timeSettingsHTML}</div></div>
                         <div class="p-4 border rounded-lg bg-white"><h3 class="text-xl font-semibold text-gray-800 mb-4">Mark Leave</h3><button id="mark-leave-btn" class="btn btn-secondary">Open Leave Tracker</button></div>
-                        <div class="p-4 border rounded-lg bg-white border-red-200"><h3 class="text-xl font-semibold text-red-800 mb-4">Danger Zone</h3><div class="flex justify-between items-center"><div><p class="font-semibold">Delete Current Month's Data</p><p class="text-sm text-gray-600">This will permanently delete all file and error entries for the current month (${currentDate.toLocaleString('default', { month: 'long'})}).</p></div><button id="delete-month-data-btn" class="btn btn-danger">Delete Data</button></div></div>
+                        <div class="p-4 border rounded-lg bg-white border-red-200"><h3 class="text-xl font-semibold text-red-800 mb-4">Danger Zone</h3><div class="flex justify-between items-center"><div><p class="font-semibold">Delete Current Month's Data</p><p class="text-sm text-gray-600">This will permanently delete all file and error entries for the current month (${currentDate.toLocaleString('default', { month: 'long' })}).</p></div><button id="delete-month-data-btn" class="btn btn-danger">Delete Data</button></div></div>
                     </div>
                 </div></div>`;
     }
-    
+
     function reRenderUserEmailList() {
         const container = document.getElementById('user-email-list');
         if (!container) return;
@@ -564,7 +559,7 @@ document.addEventListener('DOMContentLoaded', () => {
             </div>
         `).join('');
     }
-    
+
     function attachAdminEventListeners() {
         document.getElementById('save-goal-btn')?.addEventListener('click', () => saveGoal(parseInt(document.getElementById('goal-input').value, 10), 'monthly'));
         document.getElementById('save-weekly-goal-btn')?.addEventListener('click', () => saveGoal(parseInt(document.getElementById('weekly-goal-input').value, 10), 'weekly'));
@@ -572,7 +567,7 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('add-admin-btn')?.addEventListener('click', () => { const newName = document.getElementById('new-admin-input').value.trim(); if (newName && !adminUsers.includes(newName)) { updateConfigList('admins', [...adminUsers, newName], newName, 'added'); } document.getElementById('new-admin-input').value = ''; });
         document.getElementById('client-list')?.addEventListener('click', e => { if (e.target.classList.contains('remove-client-btn')) { const nameToRemove = e.target.dataset.name; updateConfigList('clients', clients.filter(name => name !== nameToRemove), nameToRemove, 'removed'); } });
         document.getElementById('admin-list')?.addEventListener('click', e => { if (e.target.classList.contains('remove-admin-btn')) { const nameToRemove = e.target.dataset.name; updateConfigList('admins', adminUsers.filter(name => name !== nameToRemove), nameToRemove, 'removed'); } });
-        
+
         document.getElementById('add-user-email-btn')?.addEventListener('click', () => {
             const newNameInput = document.getElementById('new-user-name-input');
             const newEmailInput = document.getElementById('new-user-email-input');
@@ -581,7 +576,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (newName) {
                 if (!userNames.includes(newName)) userNames.push(newName);
                 if (newEmail) userEmails[newName] = newEmail;
-                reRenderUserEmailList(); 
+                reRenderUserEmailList();
                 newNameInput.value = '';
                 newEmailInput.value = '';
             } else {
@@ -594,25 +589,23 @@ document.addEventListener('DOMContentLoaded', () => {
                 const nameToRemove = e.target.closest('.user-email-row').dataset.name;
                 userNames = userNames.filter(name => name !== nameToRemove);
                 delete userEmails[nameToRemove];
-                reRenderUserEmailList(); 
+                reRenderUserEmailList();
             }
         });
 
         document.getElementById('save-user-email-changes-btn')?.addEventListener('click', saveUserEmailChanges);
-        
+
         document.getElementById('save-time-settings-btn')?.addEventListener('click', saveTimeSettings);
         document.getElementById('delete-month-data-btn')?.addEventListener('click', handleDeleteMonthData);
         document.getElementById('mark-leave-btn')?.addEventListener('click', openLeaveModal);
     }
 
-    // --- The following functions are from the original file, with fixes integrated ---
-    
     function generateTableHTMLForUser(userName) {
         const today = getTodayIST();
         const datesForMonth = getDatesForMonth(currentDate);
         const userId = createIdFromName(userName);
         const monthYear = currentDate.toLocaleString('default', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-        
+
         let tableHTML = `<div class="flex flex-wrap justify-between items-center mb-4 gap-4"><h2 class="text-2xl font-semibold text-gray-800">${userName}'s Data Entry</h2><div class="flex items-center gap-2"><button class="btn quick-entry-btn" data-user="${userName}"><svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-11a1 1 0 10-2 0v2H7a1 1 0 100 2h2v2a1 1 0 102 0v-2h2a1 1 0 100-2h-2V7z" clip-rule="evenodd" /></svg> Quick Entry</button><button class="nav-btn prev-month">&lt; Prev</button><span class="font-semibold text-lg">${monthYear}</span><button class="nav-btn next-month">Next &gt;</button></div></div><div class="table-container"><table class="min-w-full"><thead class="bg-gray-50"><tr><th class="sticky-col px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-1/6">Client</th><th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-1/12">Mode</th>`;
         datesForMonth.forEach(date => { tableHTML += `<th class="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase tracking-wider ${date === today ? 'highlight-today' : ''}"><div>${new Date(date + 'T00:00:00Z').getUTCDate()}</div><button class="add-note-btn text-indigo-600 hover:text-indigo-900 text-xs p-1" data-date="${date}" data-user="${userName}">Notes</button></th>`; });
         tableHTML += `</tr></thead><tbody class="bg-white divide-y divide-gray-200">`;
@@ -651,18 +644,18 @@ document.addEventListener('DOMContentLoaded', () => {
         const userId = createIdFromName(userName);
         const container = document.getElementById(userId);
         if (!container) return;
-        
+
         container.innerHTML = generateTableHTMLForUser(userName);
         container.dataset.rendered = "true";
     }
-    
+
     function updateUserTableValues(userName) {
         const userId = createIdFromName(userName);
         const table = document.querySelector(`#${userId} table`);
         if (!table) return;
 
         const datesForMonth = getDatesForMonth(currentDate);
-        
+
         const inputs = table.querySelectorAll('.performance-data-input');
         inputs.forEach(input => {
             const { client, date, type, mode } = input.dataset;
@@ -699,7 +692,7 @@ document.addEventListener('DOMContentLoaded', () => {
             document.getElementById('tabs').querySelectorAll('.tab-btn').forEach(tab => tab.classList.remove('active'));
             document.querySelectorAll('.tab-pane').forEach(pane => pane.classList.add('hidden'));
             tabButton.classList.add('active');
-            
+
             const targetPane = document.getElementById(tabButton.dataset.target);
             if (targetPane) {
                 if (tabButton.dataset.userName && targetPane.dataset.rendered === 'false') {
@@ -713,28 +706,28 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    document.getElementById('tab-content').addEventListener('click', (e) => { 
-        if (e.target.classList.contains('prev-month')) { 
+    document.getElementById('tab-content').addEventListener('click', (e) => {
+        if (e.target.classList.contains('prev-month')) {
             currentDate.setUTCMonth(currentDate.getUTCMonth() - 1);
             const newMonthString = `${currentDate.getUTCFullYear()}-${String(currentDate.getUTCMonth() + 1).padStart(2, '0')}`;
             changeAndSyncMonth(newMonthString);
-        } 
-        if (e.target.classList.contains('next-month')) { 
+        }
+        if (e.target.classList.contains('next-month')) {
             currentDate.setUTCMonth(currentDate.getUTCMonth() + 1);
             const newMonthString = `${currentDate.getUTCFullYear()}-${String(currentDate.getUTCMonth() + 1).padStart(2, '0')}`;
             changeAndSyncMonth(newMonthString);
         }
         if (e.target.classList.contains('quick-entry-btn')) { openQuickEntryModal(e.target.dataset.user); }
-        if (e.target.classList.contains('add-note-btn')) { 
+        if (e.target.classList.contains('add-note-btn')) {
             const { user, date } = e.target.dataset;
             openNotesModal(user, date);
         }
     });
-    
+
     function generateSummaryTableHTML(data, goal = null) {
         let tableHTML = `<thead class="bg-gray-100"><tr><th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Name</th><th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">File Count</th><th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Error Count</th><th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider" title="Counts days where total files processed is greater than zero.">Days Worked</th><th scope="col" class="px-6 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Error Rate</th></tr></thead><tbody class="bg-white divide-y divide-gray-200">`;
         if (data.isPublicSummaryEmpty) {
-             tableHTML += '<tr><td colspan="5" class="text-center py-10 text-gray-500">Summary data for this month has not been generated yet. Please check back later.</td></tr>';
+            tableHTML += '<tr><td colspan="5" class="text-center py-10 text-gray-500">Summary data for this month has not been generated yet. Please check back later.</td></tr>';
         } else if (!data || !data.userData || data.userData.length === 0 || data.totals.files === 0) {
             tableHTML += '<tr><td colspan="5" class="text-center py-10 text-gray-500">No data available for this period.</td></tr>';
         } else {
@@ -774,14 +767,14 @@ document.addEventListener('DOMContentLoaded', () => {
                     });
                 });
             });
-             if (modesToProcess.includes('validator') || modesToProcess.includes('both') || mode === 'all') {
-                 periodDates.forEach(date => {
-                     const files = masterData[userId]?.unassigned?.[date]?.files || 0;
-                     if (files > 0) {
-                         totalMinutes += files * timeConfig.validator.average;
-                     }
-                 });
-             }
+            if (modesToProcess.includes('validator') || modesToProcess.includes('both') || mode === 'all') {
+                periodDates.forEach(date => {
+                    const files = masterData[userId]?.unassigned?.[date]?.files || 0;
+                    if (files > 0) {
+                        totalMinutes += files * timeConfig.validator.average;
+                    }
+                });
+            }
         });
         const hours = Math.floor(totalMinutes / 60);
         const minutes = Math.round(totalMinutes % 60);
@@ -807,9 +800,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 userErrorsTotal = 0;
             const workedDays = new Set();
 
-            // Iterate through all client keys present in the user's data record
             Object.keys(userReportData).forEach(clientId => {
-                if (clientId === 'unassigned') return; // Handled separately later
+                if (clientId === 'unassigned') return; 
 
                 const clientData = userReportData[clientId] || {};
                 periodDates.forEach(date => {
@@ -818,7 +810,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
                     let filesForDay = 0;
 
-                    // Case 1: Modern data structure with 'modes'
                     if (dateData.modes) {
                         modesToProcess.forEach(m => {
                             const files = dateData.modes[m]?.files || 0;
@@ -828,10 +819,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             userErrorsTotal += errors;
                         });
                     }
-                    // Case 2: Legacy data structure without 'modes' (Mimics Apps Script logic)
                     else if (dateData.files !== undefined) {
-                        // Per the Apps Script, legacy data is counted as 'reviewer' data.
-                        // So, we only include it if the filter allows for 'reviewer' mode.
                         if (modesToProcess.includes('reviewer')) {
                             const files = dateData.files || 0;
                             const errors = dateData.errors || 0;
@@ -840,14 +828,13 @@ document.addEventListener('DOMContentLoaded', () => {
                             userErrorsTotal += errors;
                         }
                     }
-                    
+
                     if (filesForDay > 0) {
                         workedDays.add(date);
                     }
                 });
             });
 
-            // Handle 'unassigned' data, which is always considered 'validator'
             if (modesToProcess.includes('validator') || modesToProcess.includes('both')) {
                 const unassignedData = userReportData.unassigned || {};
                 periodDates.forEach(date => {
@@ -863,7 +850,7 @@ document.addEventListener('DOMContentLoaded', () => {
             userData.push({ name: userName, files: userFilesTotal, errors: userErrorsTotal, daysWorked: userDaysWorked });
             overallFilesTotal += userFilesTotal;
             overallErrorsTotal += userErrorsTotal;
-            overallDaysWorkedTotal += userDaysWorked; // Summing individual days worked
+            overallDaysWorkedTotal += userDaysWorked;
         });
 
         const overallErrorRate = overallFilesTotal > 0 ? (overallErrorsTotal / overallFilesTotal) * 100 : 0;
@@ -875,7 +862,7 @@ document.addEventListener('DOMContentLoaded', () => {
         let overallFilesTotal = 0, overallErrorsTotal = 0;
         const overallWorkedDays = new Set();
         const modesToProcess = mode === 'all' ? MODES : [mode];
-        
+
         if (publicSummaryData.isEmpty && Object.keys(publicSummaryData).length <= 1) {
             return { userData: [], totals: { files: 0, errors: 0, errorRate: 0, daysWorked: 0 }, isPublicSummaryEmpty: true };
         }
@@ -893,8 +880,8 @@ document.addEventListener('DOMContentLoaded', () => {
                         let dayFiles = 0;
                         let dayErrors = 0;
                         modesToProcess.forEach(m => {
-                          dayFiles += dayData[m]?.files || 0;
-                          dayErrors += dayData[m]?.errors || 0;
+                            dayFiles += dayData[m]?.files || 0;
+                            dayErrors += dayData[m]?.errors || 0;
                         });
 
                         userFilesTotal += dayFiles;
@@ -915,33 +902,33 @@ document.addEventListener('DOMContentLoaded', () => {
         return { userData, totals: { files: overallFilesTotal, errors: overallErrorsTotal, errorRate: overallErrorRate, daysWorked: overallWorkedDays.size } };
     }
 
-    function renderChart(canvasId, chartType, summaryData) { const ctx = document.getElementById(canvasId).getContext('2d'); if (charts[chartType]) { charts[chartType].destroy(); } charts[chartType] = new Chart(ctx, { type: 'bar', data: { labels: summaryData.userData.map(u => u.name), datasets: [{ label: 'Total Files', data: summaryData.userData.map(u => u.files), backgroundColor: 'rgba(79, 70, 229, 0.8)', borderColor: 'rgba(79, 70, 229, 1)', borderWidth: 1 }, { label: 'Total Errors', data: summaryData.userData.map(u => u.errors), backgroundColor: 'rgba(239, 68, 68, 0.8)', borderColor: 'rgba(239, 68, 68, 1)', borderWidth: 1 }] }, options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true } }, plugins: { tooltip: { callbacks: { label: function(context) { const label = context.dataset.label || ''; const value = context.raw; const userIndex = context.dataIndex; const otherDatasetIndex = context.datasetIndex === 0 ? 1 : 0; const otherValue = context.chart.data.datasets[otherDatasetIndex].data[userIndex]; const files = context.datasetIndex === 0 ? value : otherValue; const errors = context.datasetIndex === 0 ? otherValue : value; const errorRate = files > 0 ? ((errors / files) * 100).toFixed(2) : 0; let tooltipText = [`${label}: ${value}`]; if (context.datasetIndex === 0) { tooltipText.push(`Errors: ${errors}`); } else { tooltipText.push(`Files: ${files}`); } tooltipText.push(`Error Rate: ${errorRate}%`); return tooltipText; } } } } } }); }
-    
-    function updateAllSummaries() { 
-        updateDailySummary(); 
-        updateWeeklySummary(); 
-        updateMonthlySummary(); 
+    function renderChart(canvasId, chartType, summaryData) { const ctx = document.getElementById(canvasId).getContext('2d'); if (charts[chartType]) { charts[chartType].destroy(); } charts[chartType] = new Chart(ctx, { type: 'bar', data: { labels: summaryData.userData.map(u => u.name), datasets: [{ label: 'Total Files', data: summaryData.userData.map(u => u.files), backgroundColor: 'rgba(79, 70, 229, 0.8)', borderColor: 'rgba(79, 70, 229, 1)', borderWidth: 1 }, { label: 'Total Errors', data: summaryData.userData.map(u => u.errors), backgroundColor: 'rgba(239, 68, 68, 0.8)', borderColor: 'rgba(239, 68, 68, 1)', borderWidth: 1 }] }, options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true } }, plugins: { tooltip: { callbacks: { label: function (context) { const label = context.dataset.label || ''; const value = context.raw; const userIndex = context.dataIndex; const otherDatasetIndex = context.datasetIndex === 0 ? 1 : 0; const otherValue = context.chart.data.datasets[otherDatasetIndex].data[userIndex]; const files = context.datasetIndex === 0 ? value : otherValue; const errors = context.datasetIndex === 0 ? otherValue : value; const errorRate = files > 0 ? ((errors / files) * 100).toFixed(2) : 0; let tooltipText = [`${label}: ${value}`]; if (context.datasetIndex === 0) { tooltipText.push(`Errors: ${errors}`); } else { tooltipText.push(`Files: ${files}`); } tooltipText.push(`Error Rate: ${errorRate}%`); return tooltipText; } } } } } }); }
+
+    function updateAllSummaries() {
+        updateDailySummary();
+        updateWeeklySummary();
+        updateMonthlySummary();
     }
-    
-    function updateDailySummary() { 
-        const searchDateStr = document.getElementById('date-search').value; 
+
+    function updateDailySummary() {
+        const searchDateStr = document.getElementById('date-search').value;
         const mode = document.getElementById('daily-mode-select').value;
-        if (!searchDateStr) return; 
-        const dailyData = calculateSummaryForPeriod([searchDateStr], mode); 
-        document.getElementById('daily-summary-table').innerHTML = generateSummaryTableHTML(dailyData); 
-        renderChart('daily-chart', 'daily', dailyData); 
+        if (!searchDateStr) return;
+        const dailyData = calculateSummaryForPeriod([searchDateStr], mode);
+        document.getElementById('daily-summary-table').innerHTML = generateSummaryTableHTML(dailyData);
+        renderChart('daily-chart', 'daily', dailyData);
         document.getElementById('daily-total-time').textContent = calculateTimeSpent([searchDateStr], mode);
     }
-    
+
     function getDatesBetween(startDateStr, endDateStr) {
         const dates = [];
         if (!startDateStr || !endDateStr) return dates;
-        
+
         const startDateParts = startDateStr.split('-').map(Number);
         const endDateParts = endDateStr.split('-').map(Number);
         let currentDate = new Date(Date.UTC(startDateParts[0], startDateParts[1] - 1, startDateParts[2]));
         const endDate = new Date(Date.UTC(endDateParts[0], endDateParts[1] - 1, endDateParts[2]));
-        
+
         if (currentDate > endDate) return [];
 
         while (currentDate <= endDate) {
@@ -950,48 +937,48 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         return dates;
     }
-    
-    function updateWeeklySummary() { 
-        const startDateStr = document.getElementById('week-start-date').value; 
+
+    function updateWeeklySummary() {
+        const startDateStr = document.getElementById('week-start-date').value;
         const endDateStr = document.getElementById('week-end-date').value;
         const mode = document.getElementById('weekly-mode-select').value;
-        if (!startDateStr || !endDateStr) return; 
-        const weekDates = getDatesBetween(startDateStr, endDateStr); 
+        if (!startDateStr || !endDateStr) return;
+        const weekDates = getDatesBetween(startDateStr, endDateStr);
         if (weekDates.length === 0) {
             document.getElementById('weekly-summary-table').innerHTML = generateSummaryTableHTML({ userData: [], totals: { files: 0, errors: 0, errorRate: 0, daysWorked: 0 } });
             renderChart('weekly-chart', 'weekly', { userData: [], totals: {} });
             document.getElementById('weekly-total-time').textContent = '0h 0m';
             return;
         }
-        const weeklyData = calculateSummaryForPeriod(weekDates, mode); 
-        document.getElementById('weekly-summary-table').innerHTML = generateSummaryTableHTML(weeklyData, weeklyGoal); 
-        renderChart('weekly-chart', 'weekly', weeklyData); 
+        const weeklyData = calculateSummaryForPeriod(weekDates, mode);
+        document.getElementById('weekly-summary-table').innerHTML = generateSummaryTableHTML(weeklyData, weeklyGoal);
+        renderChart('weekly-chart', 'weekly', weeklyData);
         document.getElementById('weekly-total-time').textContent = calculateTimeSpent(weekDates, mode);
     }
 
-    function updateMonthlySummary() { 
-        const monthString = document.getElementById('month-search').value; 
+    function updateMonthlySummary() {
+        const monthString = document.getElementById('month-search').value;
         const mode = document.getElementById('monthly-mode-select').value;
-        if (!monthString) return; 
-        const monthDates = getDatesForMonth(new Date(monthString + '-02T00:00:00Z')); 
-        const monthlyData = calculateSummaryForPeriod(monthDates, mode); 
-        document.getElementById('monthly-summary-table').innerHTML = generateSummaryTableHTML(monthlyData, monthlyGoal); 
-        renderChart('monthly-chart', 'monthly', monthlyData); 
+        if (!monthString) return;
+        const monthDates = getDatesForMonth(new Date(monthString + '-02T00:00:00Z'));
+        const monthlyData = calculateSummaryForPeriod(monthDates, mode);
+        document.getElementById('monthly-summary-table').innerHTML = generateSummaryTableHTML(monthlyData, monthlyGoal);
+        renderChart('monthly-chart', 'monthly', monthlyData);
         document.getElementById('monthly-total-time').textContent = calculateTimeSpent(monthDates, mode);
     }
 
     function exportToCSV(summaryData, filename) { let csvContent = "data:text/csv;charset=utf-8,"; csvContent += "Name,File Count,Error Count,Days Worked,Error Rate\r\n"; summaryData.userData.forEach(item => { const errorRate = item.files > 0 ? (item.errors / item.files) * 100 : 0; csvContent += `"${item.name}",${item.files},${item.errors},${item.daysWorked},${errorRate.toFixed(2)}%\r\n`; }); const encodedUri = encodeURI(csvContent); const link = document.createElement("a"); link.setAttribute("href", encodedUri); link.setAttribute("download", filename); document.body.appendChild(link); link.click(); document.body.removeChild(link); }
-    
-    document.getElementById('tab-content').addEventListener('input', (e) => { 
-        if (e.target.classList.contains('performance-data-input')) { 
-            const indicator = e.target.parentElement.querySelector('.saving-indicator');
-            if(indicator) indicator.classList.add('saving');
 
-            const { user, client, date, type, mode } = e.target.dataset; 
-            const value = parseInt(e.target.value, 10) || 0; 
-            const userId = createIdFromName(user); 
-            const clientId = createIdFromName(client); 
-            
+    document.getElementById('tab-content').addEventListener('input', (e) => {
+        if (e.target.classList.contains('performance-data-input')) {
+            const indicator = e.target.parentElement.querySelector('.saving-indicator');
+            if (indicator) indicator.classList.add('saving');
+
+            const { user, client, date, type, mode } = e.target.dataset;
+            const value = parseInt(e.target.value, 10) || 0;
+            const userId = createIdFromName(user);
+            const clientId = createIdFromName(client);
+
             let oldValue = 0;
             if (client === 'Total Files (Validator)') {
                 oldValue = masterData[userId]?.unassigned?.[date]?.[type] || 0;
@@ -1000,40 +987,40 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (!masterData[userId].unassigned[date]) masterData[userId].unassigned[date] = { files: 0 };
                 masterData[userId].unassigned[date][type] = value;
             } else {
-                oldValue = masterData[userId]?.[clientId]?.[date]?.modes?.[mode]?.[type] || 0; 
-                if (!masterData[userId]) masterData[userId] = {}; 
-                if (!masterData[userId][clientId]) masterData[userId][clientId] = {}; 
-                if (!masterData[userId][clientId][date]) masterData[userId][clientId][date] = { modes: {} }; 
-                if (!masterData[userId][clientId][date].modes[mode]) masterData[userId][clientId][date].modes[mode] = { files: 0, errors: 0 }; 
-                masterData[userId][clientId][date].modes[mode][type] = value; 
+                oldValue = masterData[userId]?.[clientId]?.[date]?.modes?.[mode]?.[type] || 0;
+                if (!masterData[userId]) masterData[userId] = {};
+                if (!masterData[userId][clientId]) masterData[userId][clientId] = {};
+                if (!masterData[userId][clientId][date]) masterData[userId][clientId][date] = { modes: {} };
+                if (!masterData[userId][clientId][date].modes[mode]) masterData[userId][clientId][date].modes[mode] = { files: 0, errors: 0 };
+                masterData[userId][clientId][date].modes[mode][type] = value;
             }
-            
+
             updateUserTableValues(user);
-            updateAllSummaries(); 
-            
-            const inputId = `${user}-${client}-${date}-${type}-${mode}`; 
-            if (debounceTimers[inputId]) { clearTimeout(debounceTimers[inputId]); } 
-            debounceTimers[inputId] = setTimeout(() => { updateFirestoreData(user, client, date, type, mode, value, oldValue, e.target); delete debounceTimers[inputId]; }, 1200); 
-        } 
+            updateAllSummaries();
+
+            const inputId = `${user}-${client}-${date}-${type}-${mode}`;
+            if (debounceTimers[inputId]) { clearTimeout(debounceTimers[inputId]); }
+            debounceTimers[inputId] = setTimeout(() => { updateFirestoreData(user, client, date, type, mode, value, oldValue, e.target); delete debounceTimers[inputId]; }, 1200);
+        }
     });
 
     document.body.addEventListener('focusin', (e) => { if (e.target.classList.contains('data-input')) { if (e.target.value === '0') e.target.value = ''; } });
     document.body.addEventListener('focusout', (e) => { if (e.target.classList.contains('data-input') && e.target.type !== 'email') { if (e.target.value === '') e.target.value = '0'; } });
 
-    function initializePickers() { 
-        const dateSearchInput = document.getElementById('date-search'); 
+    function initializePickers() {
+        const dateSearchInput = document.getElementById('date-search');
         const weekStartDateInput = document.getElementById('week-start-date');
         const weekEndDateInput = document.getElementById('week-end-date');
-        const monthSearchInput = document.getElementById('month-search'); 
+        const monthSearchInput = document.getElementById('month-search');
         const dailyModeSelect = document.getElementById('daily-mode-select');
         const weeklyModeSelect = document.getElementById('weekly-mode-select');
         const monthlyModeSelect = document.getElementById('monthly-mode-select');
-        
+
         dailyModeSelect.value = 'all'; weeklyModeSelect.value = 'all'; monthlyModeSelect.value = 'all';
 
         monthSearchInput.addEventListener('change', () => changeAndSyncMonth(monthSearchInput.value));
         dateSearchInput.addEventListener('change', () => { const selectedDate = new Date(dateSearchInput.value + 'T00:00:00Z'); const selectedMonthString = `${selectedDate.getUTCFullYear()}-${String(selectedDate.getUTCMonth() + 1).padStart(2, '0')}`; const currentMonthString = `${currentDate.getUTCFullYear()}-${String(currentDate.getUTCMonth() + 1).padStart(2, '0')}`; if (selectedMonthString !== currentMonthString) { changeAndSyncMonth(selectedMonthString); } else { updateAllSummaries(); } });
-        
+
         weekStartDateInput.addEventListener('change', updateWeeklySummary);
         weekEndDateInput.addEventListener('change', updateWeeklySummary);
 
@@ -1042,83 +1029,99 @@ document.addEventListener('DOMContentLoaded', () => {
         monthlyModeSelect.addEventListener('change', updateMonthlySummary);
 
         document.getElementById('export-daily').addEventListener('click', () => { const data = calculateSummaryForPeriod([dateSearchInput.value], dailyModeSelect.value); exportToCSV(data, `daily_summary_${dateSearchInput.value}.csv`); });
-        document.getElementById('export-weekly').addEventListener('click', () => { 
+        document.getElementById('export-weekly').addEventListener('click', () => {
             const startDate = weekStartDateInput.value;
             const endDate = weekEndDateInput.value;
             const weekDates = getDatesBetween(startDate, endDate);
-            const data = calculateSummaryForPeriod(weekDates, weeklyModeSelect.value); 
-            exportToCSV(data, `summary_${startDate}_to_${endDate}.csv`); 
+            const data = calculateSummaryForPeriod(weekDates, weeklyModeSelect.value);
+            exportToCSV(data, `summary_${startDate}_to_${endDate}.csv`);
         });
         document.getElementById('export-monthly').addEventListener('click', () => { const monthDates = getDatesForMonth(new Date(monthSearchInput.value + '-02T00:00:00Z')); const data = calculateSummaryForPeriod(monthDates, monthlyModeSelect.value); exportToCSV(data, `monthly_summary_${monthSearchInput.value}.csv`); });
 
         const defaultDate = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata" }));
         dateSearchInput.value = defaultDate.toISOString().split('T')[0];
-        
+
         const dayOfWeek = defaultDate.getUTCDay();
         const startDate = new Date(defaultDate);
-        startDate.setUTCDate(defaultDate.getUTCDate() - dayOfWeek + (dayOfWeek === 0 ? -6 : 1)); 
+        startDate.setUTCDate(defaultDate.getUTCDate() - dayOfWeek + (dayOfWeek === 0 ? -6 : 1));
         const endDate = new Date(startDate);
-        endDate.setUTCDate(startDate.getUTCDate() + 6); 
+        endDate.setUTCDate(startDate.getUTCDate() + 6);
         weekStartDateInput.value = startDate.toISOString().split('T')[0];
         weekEndDateInput.value = endDate.toISOString().split('T')[0];
 
         const year = defaultDate.getFullYear(); const month = defaultDate.getMonth();
         monthSearchInput.value = `${year}-${String(month + 1).padStart(2, '0')}`;
     }
-    
+
     // --- Quick Entry Modal Logic ---
     function populateModalForm(userName, date, mode) {
         const userId = createIdFromName(userName);
         const formContainer = document.getElementById('quick-entry-form-container');
-        
-        if (!formContainer.innerHTML) { 
+
+        if (!formContainer.innerHTML) {
             let clientRowsHTML = '';
             const allClients = ["Total Files (Validator)", ...clients];
             allClients.forEach(client => { clientRowsHTML += `<div class="grid grid-cols-3 gap-4 items-center client-row p-2 rounded-md hover:bg-gray-50" data-client-name="${client.toLowerCase()}" data-client-id="${client}"><label class="text-gray-700 font-medium truncate" title="${client}">${client}</label><input type="number" min="0" value="0" data-type="files" data-client="${client}" class="data-input !w-full modal-input" placeholder="Files"><input type="number" min="0" value="0" data-type="errors" data-client="${client}" class="data-input !w-full modal-input" placeholder="Errors"></div>`; });
             formContainer.innerHTML = clientRowsHTML;
         }
-        
+
         document.getElementById('modal-subtitle').textContent = `Editing data for: ${new Date(date + 'T00:00:00Z').toLocaleDateString()}`;
-        
+
         const clientRows = formContainer.querySelectorAll('.client-row');
         clientRows.forEach(row => {
             const client = row.dataset.clientId;
             const clientId = createIdFromName(client);
             const fileInput = row.querySelector('input[data-type="files"]');
             const errorInput = row.querySelector('input[data-type="errors"]');
-            let fileValue = 0, errorValue = 0;
             
+            let fileValue = 0, errorValue = 0;
+
+            // Check for unsaved changes first, then fall back to masterData
+            if (modalChanges[mode]?.[client]?.files !== undefined) {
+                fileValue = modalChanges[mode][client].files;
+            } else if (client === 'Total Files (Validator)') {
+                fileValue = masterData[userId]?.unassigned?.[date]?.files || 0;
+            } else {
+                fileValue = masterData[userId]?.[clientId]?.[date]?.modes?.[mode]?.files || 0;
+            }
+
+            if (modalChanges[mode]?.[client]?.errors !== undefined) {
+                errorValue = modalChanges[mode][client].errors;
+            } else if (client !== 'Total Files (Validator)') {
+                errorValue = masterData[userId]?.[clientId]?.[date]?.modes?.[mode]?.errors || 0;
+            }
+
             if (client === 'Total Files (Validator)') {
                 row.style.display = (mode === 'validator' || mode === 'both') ? 'grid' : 'none';
-                fileValue = masterData[userId]?.unassigned?.[date]?.files || 0;
-                errorInput.disabled = true; errorInput.value = 0; 
+                errorInput.disabled = true;
             } else {
                 row.style.display = 'grid';
-                fileValue = masterData[userId]?.[clientId]?.[date]?.modes?.[mode]?.files || 0;
-                errorValue = masterData[userId]?.[clientId]?.[date]?.modes?.[mode]?.errors || 0;
                 errorInput.disabled = false;
             }
-            fileInput.value = fileValue; errorInput.value = errorValue;
+            
+            fileInput.value = fileValue;
+            errorInput.value = errorValue;
         });
-            clientSearchInput.dispatchEvent(new Event('input'));
+        clientSearchInput.dispatchEvent(new Event('input'));
     }
 
     function openQuickEntryModal(userName) {
+        modalChanges = {}; // Reset temporary changes
         const today = getTodayIST();
         modalDatePicker.value = today;
         modalModeSelect.value = 'reviewer';
         quickEntryModal.dataset.user = userName;
         document.getElementById('quick-entry-form-container').innerHTML = '';
         populateModalForm(userName, today, 'reviewer');
-        clientSearchInput.value = ''; 
+        clientSearchInput.value = '';
         quickEntryModal.classList.add('show');
     }
-    
+
     function handleModalFormChange() {
         const userName = quickEntryModal.dataset.user;
         const selectedDate = modalDatePicker.value;
         const selectedMode = modalModeSelect.value;
-        if(userName && selectedDate && selectedMode) { populateModalForm(userName, selectedDate, selectedMode); }
+        if (userName && selectedDate && selectedMode) { populateModalForm(userName, selectedDate, selectedMode); }
     }
 
     modalDatePicker.addEventListener('change', handleModalFormChange);
@@ -1126,25 +1129,26 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function closeQuickEntryModal() { quickEntryModal.classList.remove('show'); }
 
-    // --- FIX START: Rewritten saveQuickEntryData ---
     async function saveQuickEntryData() {
         const userName = quickEntryModal.dataset.user;
         const date = modalDatePicker.value;
-        const mode = modalModeSelect.value;
-        if (!userName || !date || !mode) {
-            showNotification("Could not save. User, date, or mode is missing.", "error");
+
+        if (!userName || !date || Object.keys(modalChanges).length === 0) {
+            if (Object.keys(modalChanges).length === 0) {
+                 showNotification('No changes were made.', 'success');
+            } else {
+                showNotification("Could not save. User or date is missing.", "error");
+            }
+            closeQuickEntryModal();
             return;
         }
 
         const userId = createIdFromName(userName);
         const monthId = date.substring(0, 7);
         const docRef = doc(db, "monthlyReports", `${userId}-${monthId}`);
-        
-        const inputs = document.querySelectorAll('#quick-entry-form-container .modal-input');
-        let changesMade = 0;
         const batch = writeBatch(db);
-        
-        // Construct a single payload object that we will merge into Firestore
+        let changesMade = 0;
+
         const payloadToMerge = {
             userId: userId,
             userName: userName,
@@ -1152,113 +1156,87 @@ document.addEventListener('DOMContentLoaded', () => {
             data: {}
         };
 
-        inputs.forEach(input => {
-            if (input.closest('.client-row').style.display === 'none') return; // Skip hidden inputs
+        // Iterate through all modes that have changes
+        for (const mode in modalChanges) {
+            // Iterate through all clients that have changes for that mode
+            for (const client in modalChanges[mode]) {
+                const clientData = modalChanges[mode][client];
+                const clientKey = client === 'Total Files (Validator)' ? 'unassigned' : createIdFromName(client);
 
-            const client = input.dataset.client;
-            const type = input.dataset.type;
-            const value = parseInt(input.value, 10) || 0;
-            const clientKey = client === 'Total Files (Validator)' ? 'unassigned' : createIdFromName(client);
-            let oldValue = 0;
+                // Now, for each changed value (files, errors), compare against masterData and build payload
+                for (const type in clientData) { // type is 'files' or 'errors'
+                    const value = clientData[type];
+                    let oldValue = 0;
 
-            // Check for changes before adding to payload
-            if (client === 'Total Files (Validator)') {
-                oldValue = masterData[userId]?.unassigned?.[date]?.files || 0;
-            } else {
-                oldValue = masterData[userId]?.[clientKey]?.[date]?.modes?.[mode]?.[type] || 0;
-            }
+                    if (client === 'Total Files (Validator)') {
+                        oldValue = masterData[userId]?.unassigned?.[date]?.[type] || 0;
+                    } else {
+                        oldValue = masterData[userId]?.[clientKey]?.[date]?.modes?.[mode]?.[type] || 0;
+                    }
 
-            if (value !== oldValue) {
-                changesMade++;
-                // Build nested payload structure
-                if (!payloadToMerge.data[clientKey]) payloadToMerge.data[clientKey] = {};
-                if (!payloadToMerge.data[clientKey][date]) payloadToMerge.data[clientKey][date] = {};
+                    if (value !== oldValue) {
+                        changesMade++;
 
-                if (client === 'Total Files (Validator)') {
-                    payloadToMerge.data[clientKey][date][type] = value;
-                } else {
-                    if (!payloadToMerge.data[clientKey][date].modes) payloadToMerge.data[clientKey][date].modes = {};
-                    if (!payloadToMerge.data[clientKey][date].modes[mode]) payloadToMerge.data[clientKey][date].modes[mode] = {};
-                    payloadToMerge.data[clientKey][date].modes[mode][type] = value;
+                        // Build the nested path in the payload
+                        if (!payloadToMerge.data[clientKey]) payloadToMerge.data[clientKey] = {};
+                        if (!payloadToMerge.data[clientKey][date]) payloadToMerge.data[clientKey][date] = {};
+
+                        if (client === 'Total Files (Validator)') {
+                            payloadToMerge.data[clientKey][date][type] = value;
+                        } else {
+                            if (!payloadToMerge.data[clientKey][date].modes) payloadToMerge.data[clientKey][date].modes = {};
+                            if (!payloadToMerge.data[clientKey][date].modes[mode]) payloadToMerge.data[clientKey][date].modes[mode] = {};
+                            payloadToMerge.data[clientKey][date].modes[mode][type] = value;
+                        }
+
+                        // Add audit log to the batch
+                        const logRef = doc(collection(db, "auditLog"));
+                        batch.set(logRef, {
+                            user: currentUser.displayName,
+                            action: `Updated ${mode} ${type} for ${client} on ${date} from ${oldValue} to ${value} via Quick Entry.`,
+                            timestamp: serverTimestamp()
+                        });
+                    }
                 }
-                
-                // Add audit log entry
-                const logRef = doc(collection(db, "auditLog"));
-                batch.set(logRef, { 
-                    user: currentUser.displayName, 
-                    action: `Updated ${mode} ${type} for ${client} on ${date} from ${oldValue} to ${value} via Quick Entry.`, 
-                    timestamp: serverTimestamp() 
-                });
             }
-        });
+        }
 
-        closeQuickEntryModal();
+        closeQuickEntryModal(); // Close modal immediately
 
         if (changesMade > 0) {
             try {
-                // Use set with merge:true in the batch operation.
+                console.log("About to save batch data. Full Payload:", JSON.stringify(payloadToMerge, null, 2));
                 batch.set(docRef, payloadToMerge, { merge: true });
                 await batch.commit();
-
-                // Manually merge changes into local state for immediate UI update
-                // This prevents UI flicker while waiting for the onSnapshot listener.
-                Object.keys(payloadToMerge.data).forEach(clientKey => {
-                    if (!masterData[userId]) masterData[userId] = {};
-                    if (!masterData[userId][clientKey]) masterData[userId][clientKey] = {};
-                    
-                    Object.keys(payloadToMerge.data[clientKey]).forEach(dateKey => {
-                        if (!masterData[userId][clientKey][dateKey]) masterData[userId][clientKey][dateKey] = {};
-                        
-                        const sourceData = payloadToMerge.data[clientKey][dateKey];
-                        const targetData = masterData[userId][clientKey][dateKey];
-
-                        // Deep merge the 'modes' object to avoid overwriting other modes.
-                        if (sourceData.modes) {
-                            if (!targetData.modes) {
-                                targetData.modes = {};
-                            }
-                            // Merge the modes from the payload (e.g., 'validator') into the existing modes in masterData (e.g., 'reviewer').
-                            Object.assign(targetData.modes, sourceData.modes);
-                        }
-
-                        // Handle top-level properties for cases like 'unassigned'.
-                        if (sourceData.files !== undefined) {
-                            targetData.files = sourceData.files;
-                        }
-                    });
-                });
-                
-                renderTableForUser(userName); 
-                updateAllSummaries(); 
-                updateAnalyticsView();
                 showNotification(`${changesMade} value(s) saved successfully!`, 'success');
+                // Data will refresh automatically via onSnapshot. No need for manual local state merge.
             } catch (error) {
                 console.error("Batch save failed:", error);
                 showNotification("Error: Changes failed to save. Please check permissions.", "error");
-                // The onSnapshot listener will eventually revert the local data if the write fails.
             }
-        } else {
-            showNotification('No changes were made.', 'success');
         }
     }
-    // --- FIX END ---
-
-    clientSearchInput.addEventListener('input', (e) => {
-        const searchTerm = e.target.value.toLowerCase();
-        const clientRows = document.querySelectorAll('.client-row');
-        const selectedMode = modalModeSelect.value;
-        clientRows.forEach(row => {
-            const clientName = row.dataset.clientName;
-            const isTotalFilesRow = row.dataset.clientId === 'Total Files (Validator)';
-            let isVisibleByMode = true;
-            if (isTotalFilesRow && !(selectedMode === 'validator' || selectedMode === 'both')) { isVisibleByMode = false; }
-            const isVisibleBySearch = clientName.includes(searchTerm);
-            if (isVisibleByMode && isVisibleBySearch) { row.style.display = 'grid'; } else { row.style.display = 'none'; }
-        });
-    });
 
     closeModalBtn.addEventListener('click', closeQuickEntryModal);
     saveAllModalBtn.addEventListener('click', saveQuickEntryData);
+    
+    document.getElementById('quick-entry-form-container').addEventListener('input', (e) => {
+        if (e.target.classList.contains('modal-input')) {
+            const client = e.target.dataset.client;
+            const type = e.target.dataset.type;
+            const value = parseInt(e.target.value, 10) || 0;
+            const currentMode = modalModeSelect.value;
+
+            if (!modalChanges[currentMode]) {
+                modalChanges[currentMode] = {};
+            }
+            if (!modalChanges[currentMode][client]) {
+                modalChanges[currentMode][client] = {};
+            }
+            modalChanges[currentMode][client][type] = value;
+        }
+    });
+
 
     function openConfirmationModal(title, message, onConfirm) {
         document.getElementById('confirmation-title').textContent = title;
@@ -1305,8 +1283,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
     async function saveTimeSettings() {
         const newTimeConfig = { reviewer: { average: 0, clients: {} }, validator: { average: 0, clients: {} }, both: { average: 0, clients: {} } };
-        document.querySelectorAll('.avg-time-input').forEach(input => { const mode = input.dataset.mode; if(newTimeConfig[mode]) newTimeConfig[mode].average = parseFloat(input.value) || 0; });
-        document.querySelectorAll('.time-input').forEach(input => { if (input.value) { const mode = input.dataset.mode; const client = input.dataset.client; if(newTimeConfig[mode]) newTimeConfig[mode].clients[client] = parseFloat(input.value); } });
+        document.querySelectorAll('.avg-time-input').forEach(input => { const mode = input.dataset.mode; if (newTimeConfig[mode]) newTimeConfig[mode].average = parseFloat(input.value) || 0; });
+        document.querySelectorAll('.time-input').forEach(input => { if (input.value) { const mode = input.dataset.mode; const client = input.dataset.client; if (newTimeConfig[mode]) newTimeConfig[mode].clients[client] = parseFloat(input.value); } });
         try {
             await setDoc(doc(db, "config", "time"), newTimeConfig);
             timeConfig = newTimeConfig;
@@ -1317,25 +1295,25 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function handleDeleteMonthData() {
         const monthName = currentDate.toLocaleString('default', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-        openConfirmationModal( "Delete All Data for " + monthName + "?", "This is irreversible. All user entries for the current month will be permanently deleted.", async () => {
-                const monthId = `${currentDate.getUTCFullYear()}-${String(currentDate.getUTCMonth() + 1).padStart(2, '0')}`;
-                const q = query(collection(db, "monthlyReports"), where("month", "==", monthId));
-                try {
-                    const snapshot = await getDocs(q);
-                    const batch = writeBatch(db);
-                    snapshot.forEach(doc => { batch.delete(doc.ref); });
-                    const logRef = doc(collection(db, "auditLog"));
-                    batch.set(logRef, { user: currentUser.displayName, action: `Deleted all data for month ${monthId}.`, timestamp: serverTimestamp() });
-                    await batch.commit();
-                    masterData = {};
-                    document.querySelectorAll('.tab-pane[data-rendered="true"]').forEach(p => { p.innerHTML = ''; p.dataset.rendered = 'false'; });
-                    updateAllSummaries(); updateAnalyticsView();
-                    showNotification(`All data for ${monthName} has been deleted.`, "success");
-                } catch (error) { console.error("Error deleting month data:", error); showNotification("Failed to delete month data.", "error"); }
-            }
+        openConfirmationModal("Delete All Data for " + monthName + "?", "This is irreversible. All user entries for the current month will be permanently deleted.", async () => {
+            const monthId = `${currentDate.getUTCFullYear()}-${String(currentDate.getUTCMonth() + 1).padStart(2, '0')}`;
+            const q = query(collection(db, "monthlyReports"), where("month", "==", monthId));
+            try {
+                const snapshot = await getDocs(q);
+                const batch = writeBatch(db);
+                snapshot.forEach(doc => { batch.delete(doc.ref); });
+                const logRef = doc(collection(db, "auditLog"));
+                batch.set(logRef, { user: currentUser.displayName, action: `Deleted all data for month ${monthId}.`, timestamp: serverTimestamp() });
+                await batch.commit();
+                masterData = {};
+                document.querySelectorAll('.tab-pane[data-rendered="true"]').forEach(p => { p.innerHTML = ''; p.dataset.rendered = 'false'; });
+                updateAllSummaries(); updateAnalyticsView();
+                showNotification(`All data for ${monthName} has been deleted.`, "success");
+            } catch (error) { console.error("Error deleting month data:", error); showNotification("Failed to delete month data.", "error"); }
+        }
         );
     }
-    
+
     function getAnalyticsPaneHTML() {
         const userOptions = userNames.map(name => `<option value="${name}">${name}</option>`).join('');
         const adminOptions = `<option value="Whole Team">Whole Team</option>${userOptions}`;
@@ -1343,7 +1321,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const modeOptions = `<option value="all">All Modes</option>` + MODES.map(m => `<option value="${m}">${m.charAt(0).toUpperCase() + m.slice(1)}</option>`).join('');
         return `<div class="summary-section analytics-pane-section !mt-6"><div class="flex flex-wrap justify-between items-center mb-6 gap-4"><h2 class="text-2xl font-semibold text-gray-800">Analytics Dashboard</h2><div class="flex items-center gap-4">${isUserAdmin() ? `<select id="analytics-user-select" class="p-2 border border-gray-300 rounded-md">${adminOptions}</select>` : ''}<select id="analytics-mode-select" class="p-2 border border-gray-300 rounded-md">${modeOptions}</select><input type="month" id="analytics-month-picker" class="p-2 border border-gray-300 rounded-md" value="${currentMonthValue}"></div></div><div id="analytics-content" class="space-y-8"><div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4"><div class="bg-white p-4 rounded-lg shadow"><h4 class="text-sm font-medium text-gray-500">Total Files</h4><p id="analytics-total-files" class="text-3xl font-bold text-indigo-600">0</p></div><div class="bg-white p-4 rounded-lg shadow"><h4 class="text-sm font-medium text-gray-500">Total Errors</h4><p id="analytics-total-errors" class="text-3xl font-bold text-red-600">0</p></div><div class="bg-white p-4 rounded-lg shadow"><h4 class="text-sm font-medium text-gray-500">Error Rate</h4><p id="analytics-error-rate" class="text-3xl font-bold text-gray-800">0.00%</p></div><div class="bg-white p-4 rounded-lg shadow"><h4 class="text-sm font-medium text-gray-500">Total Time Spent</h4><p id="analytics-total-time" class="text-3xl font-bold text-gray-800">0h 0m</p><p id="analytics-total-minutes" class="text-xs text-gray-500">(0 minutes)</p></div></div><div class="grid grid-cols-1 lg:grid-cols-5 gap-6"><div class="lg:col-span-2 bg-white p-4 rounded-lg border" id="analytics-pie-chart-container"><h4 class="font-semibold mb-2">Files by Client</h4><div class="chart-container" style="height: 350px;"><canvas id="analytics-pie-chart"></canvas></div></div><div class="lg:col-span-3 bg-white p-4 rounded-lg border"><h4 class="font-semibold mb-2">Performance Over Month</h4><div class="chart-container" style="height: 350px;"><canvas id="analytics-line-chart"></canvas></div></div></div><div id="attendance-section" class="bg-white p-6 rounded-lg border"><div class="flex justify-between items-center mb-4"><h3 class="text-xl font-semibold text-gray-800">Monthly Attendance Log</h3><button id="export-attendance-btn" class="btn">Export Attendance CSV</button></div><div id="attendance-table-container" class="table-container"></div></div></div></div>`;
     }
-    
+
     function calculateAnalyticsData(selectedUser, monthId, selectedMode) {
         if (isUserAdmin()) {
             return calculateAnalyticsForAdmin(selectedUser, monthId, selectedMode);
@@ -1359,7 +1337,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const clientFiles = {}; const dailyFiles = {};
         const datesForMonth = getDatesForMonth(new Date(monthId + '-02T00:00:00Z'));
         datesForMonth.forEach(date => { dailyFiles[date] = 0; });
-        
+
         usersToProcess.forEach(userName => {
             const userId = createIdFromName(userName);
             const userData = masterData[userId] || {};
@@ -1427,7 +1405,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 });
             }
         });
-        
+
         const lineChartLabels = datesForMonth.map(d => new Date(d + 'T00:00:00Z').getUTCDate());
         const lineChartData = datesForMonth.map(d => dailyFiles[d] || 0);
         return { totalFiles, totalErrors, totalMinutes: 0, clientFiles: {}, lineChartLabels, lineChartData };
@@ -1444,16 +1422,16 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!selectedMonth) return;
 
         const data = calculateAnalyticsData(selectedUser, selectedMonth, selectedMode);
-        
+
         document.getElementById('analytics-total-files').textContent = data.totalFiles.toLocaleString();
         document.getElementById('analytics-total-errors').textContent = data.totalErrors.toLocaleString();
         const errorRate = data.totalFiles > 0 ? (data.totalErrors / data.totalFiles) * 100 : 0;
         document.getElementById('analytics-error-rate').textContent = `${errorRate.toFixed(2)}%`;
-        
+
         const hours = Math.floor(data.totalMinutes / 60); const minutes = Math.round(data.totalMinutes % 60);
         document.getElementById('analytics-total-time').textContent = isUserAdmin() ? `${hours}h ${minutes}m` : 'N/A';
         document.getElementById('analytics-total-minutes').textContent = isUserAdmin() ? `(${Math.round(data.totalMinutes).toLocaleString()} minutes)` : '';
-        
+
         const pieContainer = document.getElementById('analytics-pie-chart-container');
         if (isUserAdmin()) {
             pieContainer.style.display = 'block';
@@ -1467,13 +1445,13 @@ document.addEventListener('DOMContentLoaded', () => {
         const lineCtx = document.getElementById('analytics-line-chart').getContext('2d');
         if (charts.analyticsLine) charts.analyticsLine.destroy();
         charts.analyticsLine = new Chart(lineCtx, { type: 'line', data: { labels: data.lineChartLabels, datasets: [{ label: `Files Processed in ${new Date(selectedMonth + '-02T00:00:00Z').toLocaleString('default', { month: 'long', timeZone: 'UTC' })}`, data: data.lineChartData, borderColor: '#4f46e5', tension: 0.1, fill: false }] }, options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true } } } });
-        
-        if(isUserAdmin()){
+
+        if (isUserAdmin()) {
             renderAttendanceLog(selectedMonth);
             document.getElementById('export-attendance-btn')?.addEventListener('click', () => exportAttendanceToCSV(selectedMonth));
         }
     }
-    
+
     function calculateAttendanceData(monthId) {
         const dates = getDatesForMonth(new Date(monthId + '-02T00:00:00Z'));
         const userAttendance = {};
@@ -1488,8 +1466,8 @@ document.addEventListener('DOMContentLoaded', () => {
             dates.forEach(date => {
                 let hasData = false;
                 if (leaveData[userName] && leaveData[userName][date]) {
-                    userAttendance[userName][date] = leaveData[userName][date]; // Mark as leave type
-                    return; // Skip further checks for this day
+                    userAttendance[userName][date] = leaveData[userName][date];
+                    return;
                 }
 
                 for (const clientId in userData) {
@@ -1523,11 +1501,11 @@ document.addEventListener('DOMContentLoaded', () => {
         const container = document.getElementById('attendance-table-container');
         if (!container) return;
         const { dates, userAttendance, userTotals } = calculateAttendanceData(monthId);
-        
+
         let tableHTML = `<table class="min-w-full divide-y divide-gray-200">
-                    <thead class="bg-gray-100">
-                        <tr>
-                            <th class="sticky-col px-4 py-2 text-left text-xs font-semibold text-gray-600 uppercase">Team Member</th>`;
+                        <thead class="bg-gray-100">
+                            <tr>
+                                <th class="sticky-col px-4 py-2 text-left text-xs font-semibold text-gray-600 uppercase">Team Member</th>`;
         dates.forEach(date => {
             const day = new Date(date + 'T00:00:00Z').getUTCDate();
             tableHTML += `<th class="px-2 py-2 text-xs font-semibold text-gray-600 uppercase">${day}</th>`;
@@ -1569,7 +1547,7 @@ document.addEventListener('DOMContentLoaded', () => {
             row += `,${userTotals[userName]}\r\n`;
             csvContent += row;
         });
-        
+
         const encodedUri = encodeURI(csvContent);
         const link = document.createElement("a");
         link.setAttribute("href", encodedUri);
@@ -1578,7 +1556,7 @@ document.addEventListener('DOMContentLoaded', () => {
         link.click();
         document.body.removeChild(link);
     }
-    
+
     function openLeaveModal() {
         const userSelect = document.getElementById('leave-user-select');
         userSelect.innerHTML = userNames.map(name => `<option value="${name}">${name}</option>`).join('');
@@ -1596,7 +1574,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const leaveType = document.getElementById('leave-type-select').value;
         const monthId = date.substring(0, 7);
         const docId = `${createIdFromName(userName)}-${date}`;
-        
+
         if (!userName || !date || !leaveType) {
             showNotification("Please fill all leave fields.", "error");
             return;
@@ -1605,11 +1583,11 @@ document.addEventListener('DOMContentLoaded', () => {
         try {
             const leaveRef = doc(db, "leaveTracker", docId);
             await setDoc(leaveRef, { userName, date, month: monthId, type: leaveType });
-            
+
             if (!leaveData[userName]) leaveData[userName] = {};
             leaveData[userName][date] = leaveType;
 
-            updateAnalyticsView(); 
+            updateAnalyticsView();
             showNotification(`${userName}'s leave marked for ${date}.`, "success");
             closeLeaveModal();
         } catch (error) {
@@ -1617,7 +1595,7 @@ document.addEventListener('DOMContentLoaded', () => {
             showNotification("Failed to save leave.", "error");
         }
     }
-    
+
     document.getElementById('close-leave-modal-btn')?.addEventListener('click', closeLeaveModal);
     document.getElementById('save-leave-btn')?.addEventListener('click', saveLeave);
 
@@ -1641,7 +1619,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     </div>
                     <div>
                         <h3 class="text-xl font-semibold text-gray-700 mb-4">This Month's Leaders</h3>
-                         <div class="space-y-4">
+                        <div class="space-y-4">
                             <div>
                                 <h4 class="font-semibold text-indigo-600">Top Performers (Total Files)</h4>
                                 <ol id="monthly-files-leaderboard" class="list-decimal list-inside space-y-2 mt-2"></ol>
@@ -1657,7 +1635,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function getTeamHubPaneHTML() {
-         const userOptions = userNames.map(name => `<option value="${name}">${name}</option>`).join('');
+        const userOptions = userNames.map(name => `<option value="${name}">${name}</option>`).join('');
         return `
             <div class="summary-section">
                 <h2 class="text-2xl font-bold text-gray-800 mb-6">🤝 Team Hub</h2>
@@ -1684,12 +1662,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 </div>
             </div>`;
     }
-    
-    function attachAnalyticsEventListeners(){
-         const analyticsUserSelect = document.getElementById('analytics-user-select');
+
+    function attachAnalyticsEventListeners() {
+        const analyticsUserSelect = document.getElementById('analytics-user-select');
         if (analyticsUserSelect) analyticsUserSelect.addEventListener('change', updateAnalyticsView);
         document.getElementById('analytics-mode-select')?.addEventListener('change', updateAnalyticsView);
-        
+
         document.getElementById('analytics-month-picker').addEventListener('change', () => {
             const picker = document.getElementById('analytics-month-picker');
             changeAndSyncMonth(picker.value);
@@ -1747,7 +1725,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const input = document.getElementById('kudos-input');
         const message = input.value.trim();
         if (message && recipient && currentUser) {
-             await addDoc(collection(db, 'kudos'), {
+            await addDoc(collection(db, 'kudos'), {
                 author: currentUser.displayName,
                 recipient: recipient,
                 message: message,
@@ -1761,8 +1739,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const today = new Date();
         const dayOfWeek = today.getUTCDay();
         const weekStart = new Date(today);
-        weekStart.setUTCDate(today.getUTCDate() - dayOfWeek + (dayOfWeek === 0 ? -6 : 1)); 
-        const weeklyDates = Array.from({length: 7}, (_, i) => {
+        weekStart.setUTCDate(today.getUTCDate() - dayOfWeek + (dayOfWeek === 0 ? -6 : 1));
+        const weeklyDates = Array.from({ length: 7 }, (_, i) => {
             const d = new Date(weekStart);
             d.setUTCDate(weekStart.getUTCDate() + i);
             return d.toISOString().split('T')[0];
@@ -1772,14 +1750,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const weeklyData = calculateSummaryForPeriod(weeklyDates);
         const monthlyData = calculateSummaryForPeriod(monthlyDates);
-        
-        weeklyData.userData.sort((a,b) => b.files - a.files);
-        monthlyData.userData.sort((a,b) => b.files - a.files);
+
+        weeklyData.userData.sort((a, b) => b.files - a.files);
+        monthlyData.userData.sort((a, b) => b.files - a.files);
         populateLeaderboard('weekly-files-leaderboard', weeklyData.userData, 'files');
         populateLeaderboard('monthly-files-leaderboard', monthlyData.userData, 'files');
 
-        weeklyData.userData.sort((a,b) => (a.files > 0 ? a.errors/a.files : 999) - (b.files > 0 ? b.errors/b.files : 999));
-        monthlyData.userData.sort((a,b) => (a.files > 0 ? a.errors/a.files : 999) - (b.files > 0 ? b.errors/b.files : 999));
+        weeklyData.userData.sort((a, b) => (a.files > 0 ? a.errors / a.files : 999) - (b.files > 0 ? b.errors / b.files : 999));
+        monthlyData.userData.sort((a, b) => (a.files > 0 ? a.errors / a.files : 999) - (b.files > 0 ? b.errors / b.files : 999));
         populateLeaderboard('weekly-error-leaderboard', weeklyData.userData, 'errorRate');
         populateLeaderboard('monthly-error-leaderboard', monthlyData.userData, 'errorRate');
 
@@ -1787,7 +1765,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function populateLeaderboard(elementId, data, metric) {
         const container = document.getElementById(elementId);
-        if(!container) return;
+        if (!container) return;
         container.innerHTML = '';
         const topPerformers = data.slice(0, 5);
 
@@ -1804,13 +1782,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 container.appendChild(li);
             }
         });
-        if(container.children.length === 0){
+        if (container.children.length === 0) {
             container.innerHTML = `<li class="text-gray-500">No data for this period yet.</li>`;
         }
     }
-    
+
     backToTopButton.onclick = () => { window.scrollTo({ top: 0, behavior: 'smooth' }); };
-    window.onscroll = () => { 
+    window.onscroll = () => {
         if (document.body.scrollTop > 100 || document.documentElement.scrollTop > 100) {
             backToTopButton.classList.add('show');
         } else {
@@ -1818,3 +1796,4 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 });
+
