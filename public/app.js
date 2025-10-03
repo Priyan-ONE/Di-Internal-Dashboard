@@ -474,6 +474,39 @@ document.addEventListener('DOMContentLoaded', () => {
         attachTeamHubEventListeners();
     }
 
+    async function deleteUserAndData(nameToRemove) {
+        const userIdToRemove = createIdFromName(nameToRemove);
+        const monthId = `${currentDate.getUTCFullYear()}-${String(currentDate.getUTCMonth() + 1).padStart(2, '0')}`;
+        const reportDocRef = doc(db, "monthlyReports", `${userIdToRemove}-${monthId}`);
+
+        // Update config
+        userNames = userNames.filter(name => name !== nameToRemove);
+        delete userEmails[nameToRemove];
+        await setDoc(doc(db, "config", "users"), { names: userNames, emails: userEmails }, { merge: true });
+
+        // Delete associated data for the current month
+        try {
+            await deleteDoc(reportDocRef);
+            // Optionally delete notes, etc.
+            // const notesQuery = query(collection(db, "notes"), where("user", "==", nameToRemove), where("date", ">=", monthId + "-01"), where("date", "<=", monthId + "-31"));
+            // const notesSnapshot = await getDocs(notesQuery);
+            // const batch = writeBatch(db);
+            // notesSnapshot.forEach(doc => batch.delete(doc.ref));
+            // await batch.commit();
+
+            UI.showNotification(`User '${nameToRemove}' and their data for this month have been deleted.`, 'success');
+        } catch (error) {
+            console.error("Error deleting user data:", error);
+            UI.showNotification(`Could not delete data for '${nameToRemove}'.`, 'error');
+        }
+        
+        // Refresh UI
+        await loadConfig();
+        generateUserTabsAndPanes();
+        fetchAndRenderMonthData();
+    }
+
+
     function attachAdminEventListeners() {
         document.getElementById('save-goal-btn')?.addEventListener('click', () => saveGoal(parseInt(document.getElementById('goal-input').value, 10), 'monthly'));
         document.getElementById('save-weekly-goal-btn')?.addEventListener('click', () => saveGoal(parseInt(document.getElementById('weekly-goal-input').value, 10), 'weekly'));
@@ -501,9 +534,13 @@ document.addEventListener('DOMContentLoaded', () => {
         document.getElementById('user-email-list')?.addEventListener('click', e => {
             if (e.target.classList.contains('remove-user-email-btn')) {
                 const nameToRemove = e.target.closest('.user-email-row').dataset.name;
-                userNames = userNames.filter(name => name !== nameToRemove);
-                delete userEmails[nameToRemove];
-                UI.reRenderUserEmailList(document.getElementById('user-email-list'), userNames, userEmails);
+                openConfirmationModal(
+                    `Delete User: ${nameToRemove}?`,
+                    `This will remove the user's access and delete their performance data for the current month. This action cannot be undone.`,
+                    () => {
+                        deleteUserAndData(nameToRemove);
+                    }
+                );
             }
         });
 
