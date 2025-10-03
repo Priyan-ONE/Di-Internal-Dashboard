@@ -25,10 +25,9 @@ document.addEventListener('DOMContentLoaded', () => {
     let weeklyGoal = 250;
     let dataListeners = []; // Use an array to hold all active listeners
     let leaveData = {};
+    let modalChanges = {}; // To hold temporary changes in the quick-entry modal
 
     // --- Firebase Config ---
-    // IMPORTANT: It is highly recommended to manage Firebase config keys securely
-    // and not expose them directly in client-side code in a public environment.
     const firebaseConfig = {
         apiKey: "AIzaSyAd_PgTFVSNMPyQ1pQuyhf8aI5cxnmbhNM",
         authDomain: "team-nethra.firebaseapp.com",
@@ -865,14 +864,36 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- Quick Entry Modal Logic ---
     function openQuickEntryModal(userName) {
+        modalChanges = {}; // Reset changes on open
         const today = getTodayIST();
         modalDatePicker.value = today;
         modalModeSelect.value = 'reviewer';
         quickEntryModal.dataset.user = userName;
-        document.getElementById('quick-entry-form-container').innerHTML = ''; // Clear previous
-        UI.populateModalForm(document.getElementById('quick-entry-form-container'), document.getElementById('modal-subtitle'), clientSearchInput, userName, today, 'reviewer', clients, masterData);
+        const formContainer = document.getElementById('quick-entry-form-container');
+        formContainer.innerHTML = ''; // Clear previous
+        UI.populateModalForm(formContainer, document.getElementById('modal-subtitle'), clientSearchInput, userName, today, 'reviewer', clients, masterData, modalChanges);
         clientSearchInput.value = '';
         quickEntryModal.classList.add('show');
+        
+        // Add a single delegated listener for inputs
+        formContainer.addEventListener('input', handleModalInputChange);
+    }
+
+    function handleModalInputChange(e) {
+        if (!e.target.classList.contains('modal-input')) return;
+
+        const { client, type } = e.target.dataset;
+        const value = parseInt(e.target.value, 10) || 0;
+        const mode = modalModeSelect.value;
+        
+        if (!modalChanges[mode]) {
+            modalChanges[mode] = {};
+        }
+        const clientKey = client; // Use the full client name as the key
+        if (!modalChanges[mode][clientKey]) {
+            modalChanges[mode][clientKey] = {};
+        }
+        modalChanges[mode][clientKey][type] = value;
     }
 
     function handleModalFormChange() {
@@ -880,28 +901,30 @@ document.addEventListener('DOMContentLoaded', () => {
         const selectedDate = modalDatePicker.value;
         const selectedMode = modalModeSelect.value;
         if (userName && selectedDate && selectedMode) {
-            UI.populateModalForm(document.getElementById('quick-entry-form-container'), document.getElementById('modal-subtitle'), clientSearchInput, userName, selectedDate, selectedMode, clients, masterData);
+            UI.populateModalForm(document.getElementById('quick-entry-form-container'), document.getElementById('modal-subtitle'), clientSearchInput, userName, selectedDate, selectedMode, clients, masterData, modalChanges);
         }
     }
 
     modalDatePicker.addEventListener('change', handleModalFormChange);
     modalModeSelect.addEventListener('change', handleModalFormChange);
 
-    function closeQuickEntryModal() { quickEntryModal.classList.remove('show'); }
+    function closeQuickEntryModal() { 
+        quickEntryModal.classList.remove('show'); 
+        document.getElementById('quick-entry-form-container').removeEventListener('input', handleModalInputChange);
+    }
 
     async function saveQuickEntryData() {
         const userName = quickEntryModal.dataset.user;
         const date = modalDatePicker.value;
-        const mode = modalModeSelect.value;
-        if (!userName || !date || !mode) {
-            UI.showNotification("Could not save. User, date, or mode is missing.", "error");
+        if (!userName || !date) {
+            UI.showNotification("Could not save. User or date is missing.", "error");
             return;
         }
 
         const userId = createIdFromName(userName);
         const monthId = date.substring(0, 7);
         const docRef = doc(db, "monthlyReports", `${userId}-${monthId}`);
-        const inputs = document.querySelectorAll('#quick-entry-form-container .modal-input');
+        
         let changesMade = 0;
         const batch = writeBatch(db);
         const payloadToMerge = {
@@ -911,69 +934,74 @@ document.addEventListener('DOMContentLoaded', () => {
             data: {}
         };
 
-        inputs.forEach(input => {
-            if (input.closest('.client-row').style.display === 'none') return; // Skip hidden
-            const client = input.dataset.client;
-            const type = input.dataset.type;
-            const value = parseInt(input.value, 10) || 0;
-            const clientKey = client === 'Total Files (Validator)' ? 'unassigned' : createIdFromName(client);
-            let oldValue = 0;
+        for (const mode in modalChanges) {
+            for (const client in modalChanges[mode]) {
+                const clientKey = client === 'Total Files (Validator)' ? 'unassigned' : createIdFromName(client);
+                
+                for (const type in modalChanges[mode][client]) {
+                    const value = modalChanges[mode][client][type];
+                    let oldValue = 0;
 
-            if (client === 'Total Files (Validator)') {
-                oldValue = masterData[userId]?.unassigned?.[date]?.files || 0;
-            } else {
-                oldValue = masterData[userId]?.[clientKey]?.[date]?.modes?.[mode]?.[type] || 0;
-            }
+                    if (client === 'Total Files (Validator)') {
+                        oldValue = masterData[userId]?.unassigned?.[date]?.files || 0;
+                    } else {
+                        oldValue = masterData[userId]?.[clientKey]?.[date]?.modes?.[mode]?.[type] || 0;
+                    }
 
-            if (value !== oldValue) {
-                changesMade++;
-                if (!payloadToMerge.data[clientKey]) payloadToMerge.data[clientKey] = {};
-                if (!payloadToMerge.data[clientKey][date]) payloadToMerge.data[clientKey][date] = {};
+                    if (value !== oldValue) {
+                        changesMade++;
+                        
+                        if (!payloadToMerge.data[clientKey]) payloadToMerge.data[clientKey] = {};
+                        if (!payloadToMerge.data[clientKey][date]) payloadToMerge.data[clientKey][date] = {};
 
-                if (client === 'Total Files (Validator)') {
-                    payloadToMerge.data[clientKey][date][type] = value;
-                } else {
-                    if (!payloadToMerge.data[clientKey][date].modes) payloadToMerge.data[clientKey][date].modes = {};
-                    if (!payloadToMerge.data[clientKey][date].modes[mode]) payloadToMerge.data[clientKey][date].modes[mode] = {};
-                    payloadToMerge.data[clientKey][date].modes[mode][type] = value;
+                        if (client === 'Total Files (Validator)') {
+                            payloadToMerge.data[clientKey][date][type] = value;
+                        } else {
+                            if (!payloadToMerge.data[clientKey][date].modes) payloadToMerge.data[clientKey][date].modes = {};
+                            if (!payloadToMerge.data[clientKey][date].modes[mode]) payloadToMerge.data[clientKey][date].modes[mode] = {};
+                            payloadToMerge.data[clientKey][date].modes[mode][type] = value;
+                        }
+                        
+                        const logRef = doc(collection(db, "auditLog"));
+                        batch.set(logRef, {
+                            user: currentUser.displayName,
+                            action: `Updated ${mode} ${type} for ${client} on ${date} from ${oldValue} to ${value} via Quick Entry.`,
+                            timestamp: serverTimestamp()
+                        });
+                    }
                 }
-
-                const logRef = doc(collection(db, "auditLog"));
-                batch.set(logRef, {
-                    user: currentUser.displayName,
-                    action: `Updated ${mode} ${type} for ${client} on ${date} from ${oldValue} to ${value} via Quick Entry.`,
-                    timestamp: serverTimestamp()
-                });
             }
-        });
-
+        }
+        
         closeQuickEntryModal();
 
         if (changesMade > 0) {
             try {
                 batch.set(docRef, payloadToMerge, { merge: true });
                 await batch.commit();
-                // Manually merge for instant UI update
-                 Object.keys(payloadToMerge.data).forEach(clientKey => {
-                    if (!masterData[userId]) masterData[userId] = {};
-                    if (!masterData[userId][clientKey]) masterData[userId][clientKey] = {};
-                    
-                    Object.keys(payloadToMerge.data[clientKey]).forEach(dateKey => {
+                
+                for (const clientKey in payloadToMerge.data) {
+                    for (const dateKey in payloadToMerge.data[clientKey]) {
+                        if (!masterData[userId]) masterData[userId] = {};
+                        if (!masterData[userId][clientKey]) masterData[userId][clientKey] = {};
                         if (!masterData[userId][clientKey][dateKey]) masterData[userId][clientKey][dateKey] = {};
-                        
+
                         const sourceData = payloadToMerge.data[clientKey][dateKey];
                         const targetData = masterData[userId][clientKey][dateKey];
 
                         if (sourceData.modes) {
                             if (!targetData.modes) targetData.modes = {};
-                            Object.assign(targetData.modes, sourceData.modes);
+                            for (const modeKey in sourceData.modes) {
+                                if (!targetData.modes[modeKey]) targetData.modes[modeKey] = {};
+                                Object.assign(targetData.modes[modeKey], sourceData.modes[modeKey]);
+                            }
                         }
                         if (sourceData.files !== undefined) {
                             targetData.files = sourceData.files;
                         }
-                    });
-                });
-                
+                    }
+                }
+
                 renderTableForUser(userName);
                 updateAllSummaries();
                 updateAnalyticsView();
@@ -1399,3 +1427,4 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     };
 });
+

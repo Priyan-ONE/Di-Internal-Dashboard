@@ -210,7 +210,7 @@ export function renderChart(canvasId, charts, chartType, summaryData) {
     });
 }
 
-export function populateModalForm(formContainer, subtitleEl, clientSearchInput, userName, date, mode, clients, masterData) {
+export function populateModalForm(formContainer, subtitleEl, clientSearchInput, userName, date, mode, clients, masterData, modalChanges) {
     const userId = createIdFromName(userName);
     if (!formContainer.innerHTML) {
         let clientRowsHTML = '';
@@ -239,10 +239,23 @@ export function populateModalForm(formContainer, subtitleEl, clientSearchInput, 
             errorValue = masterData[userId]?.[clientId]?.[date]?.modes?.[mode]?.errors || 0;
             errorInput.disabled = false;
         }
-        fileInput.value = fileValue; errorInput.value = errorValue;
+
+        const pendingFileChange = modalChanges[mode]?.[client]?.files;
+        if (pendingFileChange !== undefined) {
+            fileValue = pendingFileChange;
+        }
+
+        const pendingErrorChange = modalChanges[mode]?.[client]?.errors;
+        if (pendingErrorChange !== undefined) {
+            errorValue = pendingErrorChange;
+        }
+
+        fileInput.value = fileValue; 
+        errorInput.value = errorValue;
     });
     clientSearchInput.dispatchEvent(new Event('input'));
 }
+
 
 export function getAnalyticsPaneHTML(userNames, isUserAdmin, MODES, currentMonthValue) {
     const userOptions = userNames.map(name => `<option value="${name}">${name}</option>`).join('');
@@ -422,3 +435,4 @@ export function displayKudosPosts(container, snapshot) {
         container.appendChild(postEl);
     });
 }
+
