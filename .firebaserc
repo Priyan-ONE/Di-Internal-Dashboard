@@ -1,5 +1,16 @@
 {
   "projects": {
-    "default": "team-nethra"
-  }
+    "default": "team-nethra",
+    "prod": "team-nethra-new-b40bd"
+  },
+  "targets": {
+    "team-nethra": {
+      "hosting": {
+        "main": [
+          "team-nethra-new"
+        ]
+      }
+    }
+  },
+  "etags": {}
 }

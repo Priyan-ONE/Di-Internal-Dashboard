@@ -1,0 +1,46 @@
+rules_version = '2';
+service cloud.firestore {
+match /databases/{database}/documents {
+
+// --- Helper Functions ---
+// Checks if the requesting user is in the admin list.
+function isAdmin() {
+  return get(/databases/$(database)/documents/config/admins).data.names.hasAny([request.auth.token.name]);
+}
+
+// --- Rule Definitions ---
+
+// Config: Admins can write, all authenticated users can read.
+match /config/{docId} {
+  allow read: if request.auth != null;
+  allow write: if isAdmin();
+}
+
+// Monthly Reports: Admins have full access. Users can only manage their own documents.
+match /monthlyReports/{reportId} {
+  // Read: Allowed if you're an admin OR you own the document.
+  allow read: if request.auth != null && (isAdmin() || request.auth.token.name == resource.data.userName);
+  
+  // Create: Allowed if you're an admin OR you are creating your own document.
+  allow create: if request.auth != null && (isAdmin() || request.auth.token.name == request.resource.data.userName);
+
+  // Update, Delete: Allowed if you're an admin OR you own the document.
+  allow update, delete: if request.auth != null && (isAdmin() || request.auth.token.name == resource.data.userName);
+}
+
+// Public Summaries: Client-side is read-only.
+match /publicSummaries/{summaryId} {
+  allow read: if request.auth != null;
+  allow write: if false; // Deny all client-side writes.
+}
+
+// Other Collections: General access for any authenticated user.
+match /auditLog/{docId} { allow read, write: if request.auth != null; }
+match /notes/{docId} { allow read, write: if request.auth != null; }
+match /standups/{docId} { allow read, write: if request.auth != null; }
+match /kudos/{docId} { allow read, write: if request.auth != null; }
+match /leaveTracker/{docId} { allow read, write: if request.auth != null; }
+match /goals/{docId} { allow read, write: if request.auth != null; }
+
+}
+}
